@@ -1,7 +1,13 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
-import { ArrowBigRight, ChevronDown, X } from "lucide-react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
+import { ArrowBigRight, X } from "lucide-react";
 import Hls from "hls.js";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -23,9 +29,12 @@ const CSS = `
   }
 `;
 
+/* Shared logo position: nav and intro use SAME offsets → seamless handoff */
+const LOGO_POS = "fixed top-0 left-0 pt-5 pl-8 md:pl-20 pointer-events-none";
+
 function LogoMark({ isDark }: { isDark: boolean }) {
   return (
-    <div className="flex items-center gap-2.5 pl-4 md:pl-16 mt-1">
+    <div className="flex items-center gap-2.5">
       <div
         className={`w-[36px] h-[36px] rounded-[9px] flex items-center justify-center shrink-0 transition-colors duration-300 ${
           isDark ? "bg-[#6915ae]" : "bg-black"
@@ -36,7 +45,7 @@ function LogoMark({ isDark }: { isDark: boolean }) {
         </span>
       </div>
       <span
-        className={`text-[18px] font-bold tracking-[0.04em] transition-colors duration-300 ${
+        className={`text-[18px] font-bold tracking-[0.04em] whitespace-nowrap transition-colors duration-300 ${
           isDark ? "text-white" : "text-black"
         }`}
       >
@@ -49,39 +58,49 @@ function LogoMark({ isDark }: { isDark: boolean }) {
 function LogoIntro({ onComplete }: { onComplete: () => void }) {
   const bgRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLDivElement>(null);
-  const [phase, setPhase] = useState<"center" | "moving">("center");
+  const doneRef = useRef(onComplete);
+  doneRef.current = onComplete;
 
-  useEffect(() => {
-    const t1 = setTimeout(() => setPhase("moving"), 900);
+  useLayoutEffect(() => {
+    const bg = bgRef.current;
+    const logo = logoRef.current;
+    if (!bg || !logo) return;
 
-    const t2 = setTimeout(
-      () => {
-        const bg = bgRef.current;
-        const logo = logoRef.current;
-        if (!bg || !logo) return;
+    // measure logo at its FINAL spot (no transform yet)
+    const r = logo.getBoundingClientRect();
+    const dx = window.innerWidth / 2 - (r.left + r.width / 2);
+    const dy = window.innerHeight / 2 - (r.top + r.height / 2);
 
-        gsap.to(logo, { opacity: 0, duration: 0.35, ease: "power2.inOut" });
-        gsap.to(bg, {
-          opacity: 0,
-          duration: 0.5,
-          ease: "power2.inOut",
-          onComplete: () => {
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => {
-                onComplete?.();
-              }),
-            );
-          },
-        });
+    // start: exact screen center, scaled up
+    gsap.set(logo, {
+      x: dx,
+      y: dy,
+      scale: 1.5,
+      opacity: 1,
+      transformOrigin: "50% 50%",
+    });
+
+    const tl = gsap.timeline({
+      onComplete: () => {
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => doneRef.current?.()),
+        );
       },
-      900 + 1000 + 200,
+    });
+
+    // hold 0.9s at center, then glide to nav spot
+    tl.to(
+      logo,
+      { x: 0, y: 0, scale: 1, duration: 1, ease: "power3.inOut" },
+      0.9,
     );
+    // then fade black bg only; logo stays → nav takes over in same place
+    tl.to(bg, { opacity: 0, duration: 0.5, ease: "power2.inOut" }, ">0.1");
 
     return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
+      tl.kill();
     };
-  }, [onComplete]);
+  }, []);
 
   return (
     <>
@@ -90,32 +109,17 @@ function LogoIntro({ onComplete }: { onComplete: () => void }) {
         className="fixed inset-0 bg-black pointer-events-none"
         style={{ zIndex: 500, willChange: "opacity" }}
       />
-      <div
-        ref={logoRef}
-        className="fixed pointer-events-none"
-        style={{
-          zIndex: 501,
-          willChange: "opacity",
-          top: phase === "center" ? "50%" : "20px",
-          left: phase === "center" ? "50%" : "20px",
-          transform:
-            phase === "center"
-              ? "translate(-50%, -50%) scale(1.5)"
-              : "translate(0, 0) scale(1)",
-          transition:
-            phase === "moving"
-              ? "top 1s cubic-bezier(0.77,0,0.18,1), left 1s cubic-bezier(0.77,0,0.18,1), transform 1s cubic-bezier(0.77,0,0.18,1)"
-              : "none",
-        }}
-      >
-        <LogoMark isDark={true} />
+      <div className={LOGO_POS} style={{ zIndex: 501 }}>
+        <div ref={logoRef} style={{ opacity: 0, willChange: "transform" }}>
+          <LogoMark isDark={true} />
+        </div>
       </div>
     </>
   );
 }
 
 export default function Hero({
-  videoUrl = "https://cdn.icgmiddleast.com/deutsche/career/career.m3u8",
+  videoUrl = "https://res.cloudinary.com/dvjjzsilz/video/upload/q_auto/hero1_1_el2tqs.mp4",
   posterUrl = "https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=1200&q=80",
   title = "Crafting Experiences That Leave A Lasting Mark Compliance That Protects Let's Build Your",
   description = "We push boundaries every day, combining technology with human insight.",
@@ -144,6 +148,8 @@ export default function Hero({
   const [introComplete, setIntroComplete] = useState(false);
   const [pipVisible, setPipVisible] = useState(true);
   const [isDark, setIsDark] = useState(true);
+
+  const handleIntroComplete = useCallback(() => setIntroComplete(true), []);
 
   useEffect(() => {
     if (!introComplete) return;
@@ -182,7 +188,7 @@ export default function Hero({
             start: "top 40%",
             end: "bottom 40%",
             onEnter: () => setIsDark(true),
-            onEnterBack: () => setIsDark(true), // scroll up back into hero → white
+            onEnterBack: () => setIsDark(true),
           }),
         );
       }
@@ -230,9 +236,16 @@ export default function Hero({
       clearTimeout(fallback);
       setVideoReady(true);
     };
+    const onError = () => console.error("video error:", v.error, v.currentSrc);
     v.addEventListener("loadeddata", onReady, { once: true });
+    v.addEventListener("error", onError);
 
-    if (v.canPlayType("application/vnd.apple.mpegurl")) {
+    const isHls = videoUrl.includes(".m3u8");
+
+    if (!isHls) {
+      v.src = videoUrl;
+      v.play().catch(() => {});
+    } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
       v.src = videoUrl;
       v.play().catch(() => {});
     } else if (Hls.isSupported()) {
@@ -241,6 +254,9 @@ export default function Hero({
       hls.loadSource(videoUrl);
       hls.attachMedia(v);
       hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (data.fatal) console.error("HLS fatal:", data.details, data);
+      });
     } else {
       clearTimeout(fallback);
       setVideoReady(true);
@@ -249,6 +265,7 @@ export default function Hero({
     return () => {
       clearTimeout(fallback);
       v.removeEventListener("loadeddata", onReady);
+      v.removeEventListener("error", onError);
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
@@ -285,6 +302,8 @@ export default function Hero({
 
   useEffect(() => {
     if (!videoReady) return;
+    let ctx: gsap.Context | null = null;
+
     const tid = setTimeout(() => {
       const wrap = wrapRef.current;
       const title = titleRef.current;
@@ -304,68 +323,82 @@ export default function Hero({
 
       const isMobile = window.innerWidth < 768;
 
-      gsap.set(gradient, { x: "-100%" });
-      gsap.set(overlayContent, { x: "-100%" });
-      gsap.set(glass, { opacity: 0 });
-      gsap.set(".pip-label", { opacity: 0, y: 6 });
+      ctx = gsap.context(() => {
+        gsap.set(gradient, { x: "-100%" });
+        gsap.set(overlayContent, { x: "-100%" });
+        gsap.set(glass, { opacity: 0 });
+        gsap.set(".pip-label", { opacity: 0, y: 6 });
 
-      if (!isMobile) {
-        gsap.set(rightImage, { clipPath: "inset(100% 0 0 0)" });
-        const rightImg = rightImage.querySelector("img");
-        if (rightImg) gsap.set(rightImg, { y: 40 });
-      } else {
-        gsap.set(rightImage, { display: "none" });
-      }
+        if (!isMobile) {
+          gsap.set(rightImage, { clipPath: "inset(100% 0 0 0)" });
+          const rightImg = rightImage.querySelector("img");
+          if (rightImg) gsap.set(rightImg, { y: 40 });
+        } else {
+          gsap.set(rightImage, { display: "none" });
+        }
 
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: wrap,
-          start: "top top",
-          end: "bottom bottom",
-          scrub: 2,
-        },
-      });
+        const tl = gsap.timeline({
+          scrollTrigger: {
+            trigger: wrap,
+            start: "top top",
+            end: "bottom bottom",
+            scrub: 2,
+          },
+        });
 
-      tl.to(
-        title,
-        { y: "110vh", opacity: 0, ease: "power2.in", duration: 0.35 },
-        0,
-      );
-      tl.to(glass, { opacity: 1, ease: "power2.out", duration: 0.1 }, 0.35);
-      tl.fromTo(
-        gradient,
-        { x: "-100%" },
-        { x: "0%", ease: "power2.out", duration: 0.2 },
-        0.5,
-      );
-      tl.fromTo(
-        overlayContent,
-        { x: "-100%" },
-        { x: "0%", ease: "power2.out", duration: 0.2 },
-        0.5,
-      );
-
-      if (!isMobile) {
-        const rightImg = rightImage.querySelector("img");
         tl.to(
-          rightImage,
-          { clipPath: "inset(0% 0 0 0)", ease: "power3.out", duration: 0.13 },
-          0.7,
+          title,
+          { y: "110vh", opacity: 0, ease: "power2.in", duration: 0.35 },
+          0,
         );
-        if (rightImg)
-          tl.to(rightImg, { y: 0, ease: "power3.out", duration: 0.13 }, 0.7);
-      }
+        tl.to(glass, { opacity: 1, ease: "power2.out", duration: 0.1 }, 0.35);
+        tl.fromTo(
+          gradient,
+          { x: "-100%" },
+          { x: "0%", ease: "power2.out", duration: 0.2 },
+          0.5,
+        );
+        tl.fromTo(
+          overlayContent,
+          { x: "-100%" },
+          { x: "0%", ease: "power2.out", duration: 0.2 },
+          0.5,
+        );
 
-      tl.to(
-        ".pip-label",
-        { opacity: 1, y: 0, ease: "power2.out", duration: 0.08, stagger: 0.04 },
-        0.88,
-      );
+        if (!isMobile) {
+          const rightImg = rightImage.querySelector("img");
+          tl.to(
+            rightImage,
+            { clipPath: "inset(0% 0 0 0)", ease: "power3.out", duration: 0.13 },
+            0.7,
+          );
+          if (rightImg)
+            tl.to(rightImg, { y: 0, ease: "power3.out", duration: 0.13 }, 0.7);
+        }
+
+        tl.to(
+          ".pip-label",
+          {
+            opacity: 1,
+            y: 0,
+            ease: "power2.out",
+            duration: 0.08,
+            stagger: 0.04,
+          },
+          0.88,
+        );
+
+        // hold final state: empty tail so hero stays complete before unpin
+        tl.to({}, { duration: 0.3 }, 1);
+      }, wrap);
 
       ScrollTrigger.refresh();
     }, 180);
 
-    return () => clearTimeout(tid);
+    return () => {
+      clearTimeout(tid);
+      ctx?.revert();
+    };
   }, [videoReady]);
 
   const titleWords = title.split(" ");
@@ -383,12 +416,10 @@ export default function Hero({
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
 
-      {!introComplete && (
-        <LogoIntro onComplete={() => setIntroComplete(true)} />
-      )}
+      {!introComplete && <LogoIntro onComplete={handleIntroComplete} />}
 
       {introComplete && (
-        <nav className="fixed top-0 left-0 z-[300] p-4 pointer-events-none">
+        <nav className={`${LOGO_POS} z-[300]`}>
           <LogoMark isDark={isDark} />
         </nav>
       )}
